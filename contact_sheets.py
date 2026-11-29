@@ -6,9 +6,14 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from PIL import Image
 
+import sys
+
+# 用法：python contact_sheets.py            → 看 data
+#       python contact_sheets.py data_crop_preview → 看裁切試跑結果
+DATA_NAME = sys.argv[1] if len(sys.argv) > 1 else "data"
 BASE = Path(__file__).resolve().parent
-DATA = BASE / "data"
-OUT = BASE / "review_sheets"
+DATA = BASE / DATA_NAME
+OUT = BASE / ("review_sheets" if DATA_NAME == "data" else f"review_sheets_{DATA_NAME}")
 SPLITS = ("train",)          # 想連 val 一起看就改成 ("train", "val")
 EXTS = (".jpg", ".jpeg", ".png")
 NCOLS, NROWS = 8, 6          # 每頁 48 張

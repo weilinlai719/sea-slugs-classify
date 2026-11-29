@@ -20,16 +20,17 @@ plt.rcParams["axes.unicode_minus"] = False
 #       ├── val/ (或 valid/) 類別名/圖片
 #       └── test/類別名/圖片   (資料夾名稱 = 正確答案，用來計算準確率)
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+DATA_NAME = "data_crop"      # "data" = 原圖；"data_crop" = 裁切後的圖
+DATA_DIR = BASE_DIR / DATA_NAME
 TEST_DIR = DATA_DIR / "test"
-RUNS_DIR = BASE_DIR / "runs"
-PAGES_DIR = BASE_DIR / "predict_pages"   # 預測結果網格圖會存在這裡
+RUNS_DIR = BASE_DIR / ("runs" if DATA_NAME == "data" else f"runs_{DATA_NAME}")
+PAGES_DIR = BASE_DIR / ("predict_pages" if DATA_NAME == "data" else f"predict_pages_{DATA_NAME}")
 
 # 有 GPU 就用第 0 張，否則用 CPU
 DEVICE = 0 if torch.cuda.is_available() else "cpu"
 
 # ---------- 訓練設定 ----------
-MODEL_NAME = "yolov8s-cls.pt"   # 想要更準可換 yolov8s-cls.pt
+MODEL_NAME = "yolov8s-cls.pt"   
 EPOCHS = 50
 PATIENCE = 10                   # Early stopping
 IMGSZ = 224
@@ -264,7 +265,7 @@ def main():
             device=DEVICE,
             project=str(RUNS_DIR),
             workers=8,
-            cache=True,
+            cache=False,
         )
         model_path = get_latest_model_path()
 
