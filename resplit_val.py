@@ -7,7 +7,7 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parent / "data"
 TRAIN, VAL = DATA / "train", DATA / "val"
 EXTS = (".jpg", ".jpeg", ".png")
-VAL_RATIO = 0.2      # 每類抽 20% 當 val（200 張/種 → 40 張）
+VAL_RATIO = 0.2      # 每類抽 20% 當 val（400 張/種 → 80 張）
 MIN_VAL = 4
 SEED = 0
 
