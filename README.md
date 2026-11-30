@@ -104,12 +104,30 @@ python predict_photo.py                     # 預設跑 data/test
 
 ## 結果
 
-| 方法 | 模型 | Val Top-1 | Test Top-1 |
-|------|------|-----------|-----------|
-| 單段式（原圖） | | | |
-| 兩段式（裁切後） | | | |
+測試集共 125 張（9 種，每種 12～17 張），以 `data/test/<學名>/` 的資料夾名稱為正確答案。
 
-（訓練完成後補上）
+| 方法 | 模型 | Val Top-1 | Test Top-1 | 95% 信賴區間 |
+|------|------|-----------|-----------|--------------|
+| 單段式（原圖） | YOLOv8s-cls | | 106/125 = **84.80%** | ±6.3% |
+| 兩段式（偵測裁切後） | YOLOv8s-cls | | 108/125 = **86.40%** | ±6.0% |
+
+### 各類別準確率（Test）
+
+| 物種 | 測試張數 | 原圖 | 裁切後 |
+|------|---------|------|--------|
+| *Sebadoris fragilis* | 15 | 8 (53.3%) | 9 (60.0%) |
+| *Tayuva lilacina* | 15 | 10 (66.7%) | 10 (66.7%) |
+| *Pleurobranchus peronii* | 14 | 12 (85.7%) | 10 (71.4%) |
+| *Atagema spongiosa* | 12 | 10 (83.3%) | 11 (91.7%) |
+| *Vayssierea felis* | 15 | 13 (86.7%) | 14 (93.3%) |
+| *Hydatina physis* | 13 | 12 (92.3%) | 13 (100%) |
+| *Bullina lineata* | 12 | 12 (100%) | 12 (100%) |
+| *Hydatina amplustre* | 12 | 12 (100%) | 12 (100%) |
+| *Spurilla braziliana* | 17 | 17 (100%) | 17 (100%) |
+
+兩段式整體只比原圖多答對 2 張，差距落在信賴區間內，**無法確定兩段式真的比較好**。
+裁切對 *Atagema*、*Vayssierea*、*Hydatina physis*、*Sebadoris* 各多對 1 張，但 *Pleurobranchus peronii* 少對 2 張。
+兩種做法都以 *Sebadoris fragilis* 和 *Tayuva lilacina* 最弱。
 
 ## 已知限制
 
