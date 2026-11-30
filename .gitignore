@@ -1,7 +1,6 @@
 data/
 runs/
 runs_*/
-predict_pages*/
 predict_out/
 review_sheets*/
 *.pt
