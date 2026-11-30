@@ -1,6 +1,8 @@
 import hashlib
 import os
+import sys
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -12,38 +14,85 @@ plt.rcParams["font.sans-serif"] = ["Microsoft JhengHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
 # ---------- 路徑設定 ----------
-# 把這個檔案放在 sea-slugs-classify 資料夾，結構如下：
-#   sea-slugs-classify/
-#   ├── yolo_seaslugs.py
-#   └── data/
-#       ├── train/類別名/圖片
-#       ├── val/ (或 valid/) 類別名/圖片
-#       └── test/類別名/圖片   (資料夾名稱 = 正確答案，用來計算準確率)
-BASE_DIR = Path(__file__).resolve().parent
-DATA_NAME = "data_crop"      # "data" = 原圖；"data_crop" = 裁切後的圖
-DATA_DIR = BASE_DIR / DATA_NAME
-TEST_DIR = DATA_DIR / "test"
-RUNS_DIR = BASE_DIR / ("runs" if DATA_NAME == "data" else f"runs_{DATA_NAME}")
-PAGES_DIR = BASE_DIR / ("predict_pages" if DATA_NAME == "data" else f"predict_pages_{DATA_NAME}")
+# 兩種模式（由 run_origin.py / run_crop.py 帶入，或 python yolo_seaslugs.py origin|crop）：
+#   origin → 資料 data/       訓練結果 runs_origin/        預測結果 predict_pages_origin/<編號>/
+#   crop   → 資料 data_crop/  訓練結果 runs_data_crop/     預測結果 predict_pages_data_crop/<編號>/
+# 每次執行預測都會建立新的編號資料夾（1、2、3…），裡面有分頁網格圖與 report.txt。
+BASE_DIR = Path(__file__).resolve().parent   # 專案根目錄（不管啟動檔放在哪都一樣）
+
+MODES = {
+    "origin": {"data": "data",      "runs": "runs_origin",    "pages": "predict_pages_origin"},
+    "crop":   {"data": "data_crop", "runs": "runs_data_crop", "pages": "predict_pages_data_crop"},
+}
+
+MODE = DATA_DIR = TEST_DIR = RUNS_DIR = PAGES_DIR = None   # 由 configure() 設定
 
 # 有 GPU 就用第 0 張，否則用 CPU
 DEVICE = 0 if torch.cuda.is_available() else "cpu"
 
 # ---------- 訓練設定 ----------
-MODEL_NAME = "yolov8s-cls.pt"   
+MODEL_NAME = "yolov8s-cls.pt"
 EPOCHS = 50
 PATIENCE = 10                   # Early stopping
 IMGSZ = 224
 BATCH = 32
+WORKERS = 8
 
 # ---------- 顯示設定 ----------
 NCOLS = 4
 NROWS = 3                       # 每頁 NCOLS * NROWS 張，圖多會自動分頁
-SHOW_PAGES = True               # True: 每頁跳出視窗（關掉視窗看下一頁）；False: 只存檔
+SHOW_PAGES = False              # True: 每頁跳出視窗（關掉視窗看下一頁）；False: 只存檔
 SHOW_ONLY_WRONG = False         # True: 只顯示預測錯誤的圖
 WRONG_FIRST = True              # 錯誤的圖排在最前面
 
 IMG_EXTS = (".jpg", ".jpeg", ".png")
+
+
+def resolve_runs_dir(name):
+    """訓練結果資料夾：優先用 runs_xxx；如果你的資料夾叫 run_xxx 也會自動認得。"""
+    primary = BASE_DIR / name
+    alt = BASE_DIR / name.replace("runs_", "run_", 1)
+    return alt if (not primary.exists() and alt.exists()) else primary
+
+
+def configure(mode):
+    global MODE, DATA_DIR, TEST_DIR, RUNS_DIR, PAGES_DIR
+    cfg = MODES[mode]
+    MODE = mode
+    DATA_DIR = BASE_DIR / cfg["data"]
+    TEST_DIR = DATA_DIR / "test"
+    RUNS_DIR = resolve_runs_dir(cfg["runs"])
+    PAGES_DIR = BASE_DIR / cfg["pages"]
+
+
+def next_run_name(base):
+    """訓練用：回傳下一個編號（字串），資料夾由 Ultralytics 自己建立。"""
+    nums = []
+    if base.exists():
+        nums = [int(p.name) for p in base.iterdir() if p.is_dir() and p.name.isdigit()]
+    return str(max(nums, default=0) + 1)
+
+
+def next_numbered_dir(base):
+    """預測結果用：在 base 底下建立從 1 開始的下一個編號資料夾。"""
+    base.mkdir(parents=True, exist_ok=True)
+    d = base / next_run_name(base)
+    d.mkdir()
+    return d
+
+
+class Tee:
+    """同時輸出到終端機和檔案，用來存 report.txt。"""
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, s):
+        for st in self.streams:
+            st.write(s)
+
+    def flush(self):
+        for st in self.streams:
+            st.flush()
 
 
 def ensure_val_folder():
@@ -53,13 +102,14 @@ def ensure_val_folder():
         return
     if not val.exists() and valid.exists():
         valid.rename(val)
-        print("已將 data/valid 改名為 data/val（YOLO 才能辨識）")
+        print(f"已將 {DATA_DIR.name}/valid 改名為 {DATA_DIR.name}/val（YOLO 才能辨識）")
     elif not val.exists():
         print("警告：找不到 val 資料夾，驗證會改用 test，若也沒有 test 則無法驗證")
 
 
-def get_latest_model_path(base=RUNS_DIR):
+def get_latest_model_path(base=None):
     """自動找最新一次訓練的 best.pt"""
+    base = base or RUNS_DIR
     if not base.exists():
         return None
     runs = sorted(base.iterdir(), key=os.path.getmtime)
@@ -192,8 +242,8 @@ def evaluate(records, class_names):
             print(f"  {t}  →  {p}   × {n}")
 
 
-def show_pages(records):
-    """分頁輸出網格圖；每頁存成 PNG，必要時跳出視窗。"""
+def show_pages(records, out_dir):
+    """分頁輸出網格圖；每頁存成 PNG 到 out_dir，必要時跳出視窗。"""
     items = list(records)
     if SHOW_ONLY_WRONG:
         items = [r for r in items if r["correct"] is False]
@@ -205,8 +255,7 @@ def show_pages(records):
 
     per_page = NCOLS * NROWS
     n_pages = (len(items) + per_page - 1) // per_page
-    PAGES_DIR.mkdir(exist_ok=True)
-    print(f"\n共 {len(items)} 張圖，分成 {n_pages} 頁，存放於：{PAGES_DIR}")
+    print(f"\n共 {len(items)} 張圖，分成 {n_pages} 頁，存放於：{out_dir}")
 
     for page in range(n_pages):
         chunk = items[page * per_page:(page + 1) * per_page]
@@ -229,16 +278,46 @@ def show_pages(records):
         for ax in axes[len(chunk):]:
             ax.axis("off")
 
-        fig.suptitle(f"Page {page + 1}/{n_pages}", fontsize=12)
+        fig.suptitle(f"[{MODE}] Page {page + 1}/{n_pages}", fontsize=12)
         fig.tight_layout()
-        fig.savefig(PAGES_DIR / f"page_{page + 1:02d}.png", dpi=100)
+        fig.savefig(out_dir / f"page_{page + 1:02d}.png", dpi=100)
         if SHOW_PAGES:
             plt.show()   # 關掉視窗後才會顯示下一頁
         plt.close(fig)
 
 
-def main():
+def run_report(model, model_path, out_dir):
+    """驗證 + test 評估 + 分頁圖。這段的輸出會同時存成 out_dir/report.txt。"""
+    print(f"時間：{datetime.now():%Y-%m-%d %H:%M:%S}")
+    print(f"模式：{MODE}　資料夾：{DATA_DIR.name}　模型：{model_path}")
+
+    metrics = model.val(data=str(DATA_DIR), device=DEVICE,
+                        project=str(RUNS_DIR), name="val")
+    print(f"Val Top-1 Accuracy: {metrics.top1:.2%}")
+
+    samples = collect_test_samples()
+    if not samples:
+        print(f"{TEST_DIR} 找不到任何圖片，略過預測")
+        return
+
+    print(f"\n預測 test 全部 {len(samples)} 張圖片...")
+    check_leakage(samples)
+    records = predict_all(model, samples)
+
+    # 先比對並計算準確率，再顯示圖片
+    evaluate(records, model.names)
+    show_pages(records, out_dir)
+
+
+def main(mode=None):
+    if mode is None:
+        mode = sys.argv[1] if len(sys.argv) > 1 else input(f"資料模式（{' / '.join(MODES)}）：").strip()
+    if mode not in MODES:
+        raise SystemExit(f"不認得的模式：{mode}，請用 {' 或 '.join(MODES)}")
+    configure(mode)
+
     print(f"工作目錄：{BASE_DIR}")
+    print(f"模式：{MODE}　資料：{DATA_DIR}")
     print(f"使用裝置：{torch.cuda.get_device_name(0) if DEVICE == 0 else 'CPU'}")
 
     if not (DATA_DIR / "train").exists():
@@ -264,7 +343,8 @@ def main():
             patience=PATIENCE,
             device=DEVICE,
             project=str(RUNS_DIR),
-            workers=8,
+            name=next_run_name(RUNS_DIR),   # 訓練結果存成 1、2、3…
+            workers=WORKERS,
             cache=False,
         )
         model_path = get_latest_model_path()
@@ -273,23 +353,15 @@ def main():
     model = YOLO(str(model_path))
     print(f"載入模型：{model_path}")
 
-    # 驗證集表現
-    metrics = model.val(data=str(DATA_DIR), device=DEVICE)
-    print(f"Val Top-1 Accuracy: {metrics.top1:.2%}")
-
-    # 預測 test
-    samples = collect_test_samples()
-    if not samples:
-        print(f"{TEST_DIR} 找不到任何圖片，略過預測")
-        return
-
-    print(f"\n預測 test 全部 {len(samples)} 張圖片...")
-    check_leakage(samples)
-    records = predict_all(model, samples)
-
-    # 先比對並計算準確率，再顯示圖片
-    evaluate(records, model.names)
-    show_pages(records)
+    out_dir = next_numbered_dir(PAGES_DIR)
+    with open(out_dir / "report.txt", "w", encoding="utf-8") as f:
+        real_stdout = sys.stdout
+        sys.stdout = Tee(real_stdout, f)
+        try:
+            run_report(model, model_path, out_dir)
+        finally:
+            sys.stdout = real_stdout
+    print(f"\n報告與網格圖已存到：{out_dir}")
 
 
 if __name__ == "__main__":  # Windows 上訓練必須有這行，否則 DataLoader 會報錯
