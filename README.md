@@ -45,7 +45,7 @@ python -m pip install ultralytics torch pillow matplotlib requests datasets tran
 ## 資料集
 
 **資料集不放在這個 repo。** `.gitignore` 已排除 `data/`、`data_crop/`、模型權重與快取檔。
-
+- [訓練檔案與結果](https://drive.google.com/drive/folders/1CRZeQYP0uk7Nf8aCTq2CvIrWCM0ozcTw?usp=sharing)
 資料來源：
 
 1. 自行蒐集的照片
